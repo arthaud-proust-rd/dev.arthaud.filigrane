@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+/* composants répétés plusieurs fois dans la page */
+@utility btn {
+  @apply cursor-pointer rounded-sm border border-cyan-700 bg-white px-4 py-2 font-semibold text-cyan-700 enabled:hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 disabled:cursor-not-allowed disabled:opacity-40;
+}
+/* cyan-700 et non 600 : contraste suffisant avec du texte blanc */
+@utility btn-primary {
+  @apply bg-cyan-700 text-white enabled:hover:bg-cyan-800;
+}
+@utility field {
+  @apply rounded-sm border border-slate-300 bg-white px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700;
+}
+@utility link {
+  @apply cursor-pointer text-cyan-700 underline hover:text-cyan-800;
+}
+@utility modal {
+  @apply m-auto max-w-2xl space-y-3 p-6 text-slate-800 backdrop:bg-slate-900/40;
+}
