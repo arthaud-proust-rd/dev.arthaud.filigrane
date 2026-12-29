@@ -1,12 +1,18 @@
+import { makePdf } from "./make-pdf.js";
+import { zip } from "./zip.js";
+
 const form = document.getElementById("f");
 const out = document.getElementById("out");
 const status = document.getElementById("status");
 const buttons = ["regen", "dl", "print"].map((id) =>
   document.getElementById(id),
 );
-let pages = []; // canvases sources (une par page)
-let results = []; // { blob, url }
+// une image par page, tous documents confondus ; name : PDF de sortie auquel la page appartient
+let pages = []; // { name, number, fromPdf, blob }
+let results = []; // { name, number, blob, url, pxWidth, pxHeight, width, height }
+let warning = ""; // fichiers illisibles, rappelés à chaque rendu
 let seed = newSeed();
+const PDF_SCALE = 2; // ~144 dpi
 
 form.until.valueAsDate = new Date(Date.now() + 30 * 864e5);
 
@@ -145,9 +151,9 @@ function label() {
   return `${to.toUpperCase()} - ${use} - valable jusqu'au ${date} `;
 }
 
+// Renvoie un blob image par page : garder des canvas ouverts saturerait la mémoire avec plusieurs PDF
 async function loadFile(file) {
   if (file.type === "application/pdf") {
-    status.textContent = "Lecture du PDF...";
     // seule dépendance, chargée uniquement pour les PDF
     // build "legacy" de pdf.js : il fixe le plancher des navigateurs pris en charge (Safari 16.4, Chrome 103)
     const pdfjs = await import(
@@ -158,21 +164,25 @@ async function loadFile(file) {
     const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() })
       .promise;
     const list = [];
+    const cv = document.createElement("canvas");
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
-      const vp = page.getViewport({ scale: 2 }); // ~144 dpi
-      const cv = document.createElement("canvas");
+      const vp = page.getViewport({ scale: PDF_SCALE });
       cv.width = vp.width;
       cv.height = vp.height;
       const ctx = cv.getContext("2d");
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, cv.width, cv.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
-      list.push(cv);
+      const blob = await new Promise((resolve) => cv.toBlob(resolve));
+      if (!blob) throw new Error(`page ${p} trop grande`);
+      list.push(blob);
     }
+    await pdf.loadingTask.destroy();
     return list;
   }
-  return [await createImageBitmap(file)];
+  (await createImageBitmap(file)).close(); // échoue ici si l'image est illisible
+  return [file];
 }
 
 let running = 0;
@@ -183,25 +193,44 @@ async function render() {
   if (!text || !pages.length) return;
   const id = ++running;
   status.textContent = "Application du filigrane...";
-  const blobs = [];
-  for (const [n, p] of pages.entries())
-    blobs.push(await watermark(p, text, +form.strength.value, seed + n));
-  if (id !== running) return; // un rendu plus récent a été lancé
+  const done = [];
+  for (const [n, page] of pages.entries()) {
+    const src = await createImageBitmap(page.blob);
+    const { width: pxWidth, height: pxHeight } = src;
+    const marked = await watermark(src, text, +form.strength.value, seed + n);
+    src.close();
+    if (id !== running) return; // un rendu plus récent a été lancé
+    // PDF rendus à 144 dpi : 0,5 point par pixel redonne la taille d'origine ; photos réduites au format A4
+    const scale = page.fromPdf
+      ? 1 / PDF_SCALE
+      : Math.min(1 / PDF_SCALE, 842 / Math.max(pxWidth, pxHeight));
+    done.push({
+      ...page,
+      blob: marked,
+      pxWidth,
+      pxHeight,
+      width: pxWidth * scale,
+      height: pxHeight * scale,
+    });
+  }
   results.forEach((r) => URL.revokeObjectURL(r.url));
-  results = blobs.map((blob) => ({ blob, url: URL.createObjectURL(blob) }));
+  results = done.map((r) => ({ ...r, url: URL.createObjectURL(r.blob) }));
   out.replaceChildren(
-    ...results.map((r, n) =>
+    ...results.map((r) =>
       Object.assign(new Image(), {
         className:
           "mx-auto mb-5 block max-w-full border border-slate-300 print:m-0 print:max-h-screen print:break-after-page print:border-0",
         src: r.url,
-        alt: `Page ${n + 1} filigranée`,
+        alt: `${r.name}, page ${r.number}`,
       }),
     ),
   );
   buttons.forEach((b) => (b.disabled = false));
+  const many = results.length > 1;
+  const manyFiles = results.some((r) => r.name !== results[0].name);
+  buttons[1].textContent = `Télécharger (${manyFiles ? "ZIP" : "PDF"})`;
   status.textContent =
-    results.length > 1 ? `${results.length} pages prêtes.` : "Page prête.";
+    (many ? `${results.length} pages prêtes.` : "Page prête.") + warning;
 }
 
 let timer;
@@ -210,17 +239,53 @@ form.addEventListener("input", (e) => {
   clearTimeout(timer);
   timer = setTimeout(render, 250);
 });
+let loading = 0;
 form.file.addEventListener("change", async () => {
-  const file = form.file.files[0];
-  if (!file) return;
+  const files = [...form.file.files];
+  if (!files.length) return;
+  const id = ++loading;
+  const loaded = [];
+  const errors = [];
+  const names = new Set();
+  for (const [i, file] of files.entries()) {
+    status.textContent = `Lecture de ${file.name} (${i + 1}/${files.length})...`;
+    try {
+      const list = await loadFile(file);
+      // facture.pdf et facture.png ne doivent pas s'écraser dans le zip
+      const stem = file.name.replace(/\.[^.]+$/, "");
+      let base = stem;
+      for (let k = 2; names.has(base.toLowerCase()); k++) base = `${stem}-${k}`;
+      names.add(base.toLowerCase());
+      list.forEach((blob, n) =>
+        loaded.push({
+          name: `${base}-filigrane.pdf`,
+          number: n + 1,
+          fromPdf: file.type === "application/pdf",
+          blob,
+        }),
+      );
+    } catch (err) {
+      errors.push(`${file.name} (${err.message})`);
+    }
+    if (id !== loading) return; // une autre sélection a été faite entre-temps
+  }
+  const failure = errors.length
+    ? ` Impossible de lire : ${errors.join(", ")}.`
+    : "";
+  if (!loaded.length) {
+    status.textContent = failure.trim();
+    return;
+  }
+  pages = loaded;
+  warning = failure;
+  seed = newSeed();
   try {
-    pages = await loadFile(file);
-    seed = newSeed();
     await render();
     if (!label())
-      status.textContent = "Il manque le destinataire, l'usage ou la date.";
+      status.textContent =
+        "Il manque le destinataire, l'usage ou la date." + warning;
   } catch (err) {
-    status.textContent = "Impossible de lire ce fichier : " + err.message;
+    status.textContent = "Impossible d'appliquer le filigrane : " + err.message;
   }
 });
 
@@ -239,14 +304,22 @@ buttons[0].onclick = () => {
   seed = newSeed();
   render();
 };
-buttons[1].onclick = () => {
-  const base = (form.file.files[0]?.name || "document").replace(/\.[^.]+$/, "");
-  results.forEach((r, n) =>
-    Object.assign(document.createElement("a"), {
-      href: r.url,
-      download: `${base}-filigrane${results.length > 1 ? "-p" + (n + 1) : ""}.jpg`,
-    }).click(),
-  );
+buttons[1].onclick = async () => {
+  const files = [...new Set(results.map((r) => r.name))].map((name) => ({
+    name,
+    blob: makePdf(results.filter((r) => r.name === name)),
+  }));
+  const { name, blob } =
+    files.length > 1
+      ? { name: "documents-filigranes.zip", blob: await zip(files) }
+      : files[0];
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), {
+    href: url,
+    download: name,
+  }).click();
+  // délai : Safari annule le téléchargement si l'URL est révoquée tout de suite
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 buttons[2].onclick = () => window.print();
 document.querySelectorAll("[data-open]").forEach((b) => {

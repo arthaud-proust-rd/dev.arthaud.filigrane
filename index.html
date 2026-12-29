@@ -28,16 +28,16 @@
           required></label>
       <label class="flex flex-col gap-1">Intensité <span id="sv" class="text-slate-600"></span><input
           class="accent-cyan-700" name="strength" type="range" min="0.15" max="0.9" step="0.05" value="0.45"></label>
-      <label class="col-span-full flex flex-col gap-1">Document (image ou PDF) <input name="file" type="file"
-          accept="image/*,application/pdf" required
+      <label class="col-span-full flex flex-col gap-1">Documents (images ou PDF, plusieurs à la fois possible) <input
+          name="file" type="file" accept="image/*,application/pdf" multiple required
           class="field file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-cyan-700 file:bg-cyan-50 file:px-3 file:py-1 file:text-cyan-700"></label>
       <p class="col-span-full -mt-2 text-sm text-slate-600">Pas de document sous la main ? <button id="sample"
           class="link" type="button">Essayer avec un document de test</button></p>
     </form>
 
     <div class="mt-5 flex flex-wrap items-center gap-2.5">
-      <button id="dl" class="btn btn-primary" type="button" disabled>Télécharger (JPEG)</button>
-      <button id="print" class="btn" type="button" disabled>Imprimer / PDF</button>
+      <button id="dl" class="btn btn-primary" type="button" disabled>Télécharger (PDF)</button>
+      <button id="print" class="btn" type="button" disabled>Imprimer</button>
       <button id="regen" class="btn" type="button" disabled>Nouveau motif</button>
       <span id="status" role="status" class="text-sm text-slate-600"></span>
     </div>
@@ -53,8 +53,8 @@
 
   <dialog id="howto" class="modal" aria-labelledby="howto-title">
     <h2 id="howto-title" class="text-xl font-bold text-cyan-700">Comment le filigrane est appliqué</h2>
-    <p>Le texte (destinataire, usage, date de validité) est répété sur toute la page, puis fondu dans les pixels. Le
-      fichier final est une simple image JPEG, sans calque qu'on pourrait masquer.</p>
+    <p>Le texte (destinataire, usage, date de validité) est répété sur toute la page, puis fondu dans les pixels. Chaque
+      page du PDF final est une simple image, sans calque qu'on pourrait masquer.</p>
     <p>Il suit des lignes ondulées tracées au hasard, orientées selon deux diagonales qui se croisent, et va jusqu'aux bords, donc recadrer ne l'enlève pas. La taille
       des lettres, leur opacité, l'espacement et l'angle changent d'une ligne à l'autre et sont tirés au hasard pour
       chaque document. Un outil automatique ne trouve pas de motif régulier à soustraire, et un nettoyage uniforme
